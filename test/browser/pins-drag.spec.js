@@ -102,7 +102,7 @@ test('pins for comments on the same element fan out instead of stacking', async 
   expect(Math.abs(boxes[0].x - (r.x + r.width - 12))).toBeLessThan(1);
 });
 
-test('the panel and the comment box can be dragged by their headers', async ({ page }) => {
+test('the panel and the comment box drag by the strip along their top edge, not their headers', async ({ page }) => {
   await page.route('https://raw.githubusercontent.com/**', (route) => route.fulfill({ json: { version: '0.0.0' } }));
   await page.goto(`${base}/`);
   await feedbackButton(page).click();
@@ -110,35 +110,42 @@ test('the panel and the comment box can be dragged by their headers', async ({ p
   const title = panel.locator('.toggle');
   // Let it finish loading its comments (it re-renders then).
   await page.waitForLoadState('networkidle');
+  const drag = async (locator, dx, dy) => {
+    const g = await locator.boundingBox();
+    await page.mouse.move(g.x + 60, g.y + g.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g.x + 60 + dx, g.y + g.height / 2 + dy, { steps: 8 });
+    await page.mouse.up();
+  };
   const before = await panel.boundingBox();
-  const t = await title.boundingBox();
-  await page.mouse.move(t.x + 20, t.y + t.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(t.x + 20 - 320, t.y + t.height / 2 - 200, { steps: 8 });
-  await page.mouse.up();
+  // Dragging the "Feedback mode" title does nothing.
+  await drag(title, -200, -100);
+  expect(await panel.boundingBox()).toEqual(before);
+  // ...and letting go over the page doesn't start a comment there.
+  await expect(page.locator('agent-feedback-pins .editor')).toHaveCount(0);
+  await expect(panel).not.toHaveClass(/collapsed/);
+  // The strip along the top edge moves it.
+  await drag(panel.locator('.grip'), -320, -200);
   const after = await panel.boundingBox();
   expect(Math.abs(after.x - (before.x - 320))).toBeLessThan(2);
   expect(Math.abs(after.y - (before.y - 200))).toBeLessThan(2);
-  // A drag is not a click: the panel didn't collapse...
-  await expect(panel).not.toHaveClass(/collapsed/);
-  // ...and it keeps its new place when it re-renders.
+  // It keeps its new place when it re-renders.
   await page.getByRole('button', { name: /^This page/ }).click();
   const kept = await panel.boundingBox();
   expect(Math.abs(kept.x - after.x)).toBeLessThan(2);
-  // A plain click on the title still collapses it.
+  // A click on the title still collapses it, and the collapsed panel has a strip too.
   await title.click();
   await expect(panel).toHaveClass(/collapsed/);
+  await expect(panel.locator('.grip')).toBeVisible();
   await title.click();
 
-  // The comment box drags by its "New comment" header.
+  // The comment box: its "New comment" header doesn't drag, its top strip does.
   await page.locator('#mover').click();
   const editor = page.locator('agent-feedback-pins .editor');
   const e = await editor.boundingBox();
-  const head = await editor.locator('.eyebrow').boundingBox();
-  await page.mouse.move(head.x + 10, head.y + head.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(head.x + 10 - 250, head.y + head.height / 2 + 120, { steps: 8 });
-  await page.mouse.up();
+  await drag(editor.locator('.eyebrow'), -250, 120);
+  expect(await editor.boundingBox()).toEqual(e);
+  await drag(editor.locator('.grip'), -250, 120);
   const moved = await editor.boundingBox();
   expect(Math.abs(moved.x - (e.x - 250))).toBeLessThan(2);
   expect(Math.abs(moved.y - (e.y + 120))).toBeLessThan(2);

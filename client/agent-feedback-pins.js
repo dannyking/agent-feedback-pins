@@ -26,7 +26,7 @@
   ).replace(/\/$/, "");
   const config = window.agentFeedbackPins ?? {};
   // Kept equal to package.json's version (a test checks); bump both when releasing.
-  const VERSION = "0.4.0";
+  const VERSION = "0.4.1";
   const LATEST_URL = "https://raw.githubusercontent.com/dannyking/agent-feedback-pins/main/package.json";
   const UI_TAGS = "agent-feedback-pins, agent-feedback-pins-button";
 
@@ -296,8 +296,13 @@
     .ghost:hover { color: var(--fg); }
     .save { border-radius: 8px; background: var(--a); padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--oa); }
     .kbd { opacity: .6; }
-    .drag-handle { cursor: grab; user-select: none; touch-action: none; }
-    .drag-handle:active { cursor: grabbing; }
+    /* The strip along a card's top edge that drags it, with a small bar to show it's there. */
+    .grip { position: absolute; left: 0; right: 0; top: 0; height: 14px; border-radius: 16px 16px 0 0;
+      cursor: grab; user-select: none; touch-action: none; }
+    .grip:active { cursor: grabbing; }
+    .grip::after { content: ""; position: absolute; left: 50%; top: 5px; width: 36px; height: 4px; margin-left: -18px;
+      border-radius: 999px; background: var(--l); transition: background-color .15s; }
+    .grip:hover::after { background: var(--mu); }
     .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .thumbs img { display: block; height: 44px; max-width: 88px; object-fit: cover; border-radius: 6px; border: 1px solid var(--l);
       background: var(--p2); }
@@ -353,7 +358,7 @@
     .log { margin: 4px 0 0; padding: 0; list-style: none; display: block; max-height: none; font-size: 10px; color: var(--di); }
     .log li { display: list-item; background: none; padding: 0; border-radius: 0; }
     .empty { margin-top: 16px; font-size: 12px; color: var(--mu); }
-    .panel.collapsed { padding: 10px 16px; }
+    .panel.collapsed { padding: 16px 16px 10px; }
     .toggle { display: flex; align-items: center; gap: 4px; }
     .toggle svg { color: var(--mu); }
     .toggle:hover svg { color: var(--fg); }
@@ -665,14 +670,17 @@
   }
 
   /**
-   * Let a card be dragged by its handle (pointer events, so mouse, pen and touch). Moving under
+   * Let a card be dragged by a strip along its top edge (pointer events, so mouse, pen and touch). Moving under
    * a few pixels is still a click; a real drag swallows the click it would end in. current()
    * gives the card to move, which may be a re-rendered one by then; onMove hears each position.
    */
-  function draggable(current, handle, onMove) {
-    handle.classList.add("drag-handle");
+  function draggable(current, onMove) {
+    const handle = h("div", { className: "grip", title: "Drag to move", "aria-hidden": "true" });
+    current().prepend(handle);
     handle.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || e.target.closest("a, input, textarea, select, button:not(.toggle)")) return;
+      if (e.button !== 0) return;
+      // A text selection would turn this into the browser's own drag of that text.
+      getSelection()?.removeAllRanges();
       const start = { x: e.clientX, y: e.clientY };
       const box = current().getBoundingClientRect();
       const coords = overlayCoordinates();
@@ -802,7 +810,7 @@
       }
     }
 
-    const eyebrow = h("div", { className: "eyebrow", title: "Drag to move" }, editing ? `Comment #${editing.number} · ${editing.author?.name ?? "Unknown"}` : "New comment");
+    const eyebrow = h("div", { className: "eyebrow" }, editing ? `Comment #${editing.number} · ${editing.author?.name ?? "Unknown"}` : "New comment");
     editorSlot.replaceChildren(
       h(
         "div",
@@ -849,7 +857,7 @@
         ),
       ),
     );
-    draggable(() => editorSlot.firstElementChild, eyebrow);
+    draggable(() => editorSlot.firstElementChild);
     area.focus();
   }
 
@@ -998,11 +1006,10 @@
         h("button", { type: "button", className: "icon-btn exit", title: "Exit feedback mode", "aria-label": "Exit feedback mode", onClick: () => setActive(false) }, icon("x", 16), "(Esc)"),
       ),
     );
-    header.title = "Drag to move";
     const keep = (at) => (state.panelAt = at);
     if (collapsed) {
       panelSlot.replaceChildren(h("div", { className: "card panel collapsed", style: panelPlace() }, header));
-      draggable(() => panelSlot.firstElementChild, header, keep);
+      draggable(() => panelSlot.firstElementChild, keep);
       return renderPins();
     }
     panelSlot.replaceChildren(
@@ -1037,7 +1044,7 @@
         h("div", { className: "foot" }, `Saved to ${state.me.file}`),
       ),
     );
-    draggable(() => panelSlot.firstElementChild, header, keep);
+    draggable(() => panelSlot.firstElementChild, keep);
     renderPins();
   }
 
@@ -1444,6 +1451,7 @@
 
   const isUi = (e) => e.composedPath().some((n) => n === overlayHost || n === buttonHost);
 
+  let pressedOnUi = false;
   const listeners = {
     mousemove: (e) => {
       if ((state.draft && !state.picking) || state.modal || isUi(e) || !(e.target instanceof Element)) return (highlight.style.display = "none");
@@ -1458,7 +1466,8 @@
       });
     },
     click: (e) => {
-      if (isUi(e) || !(e.target instanceof Element)) return;
+      // A press that began on the overlay (a drag released over the page) is not a page click.
+      if (pressedOnUi || isUi(e) || !(e.target instanceof Element)) return;
       e.preventDefault();
       e.stopPropagation();
       if (state.picking) return stopPicking(e.target);
@@ -1466,7 +1475,8 @@
       openEditor({ element: describe(e.target), at: { x: e.clientX, y: e.clientY } });
     },
     mousedown: (e) => {
-      if (!isUi(e)) {
+      pressedOnUi = isUi(e);
+      if (!pressedOnUi) {
         e.preventDefault();
         e.stopPropagation();
       }

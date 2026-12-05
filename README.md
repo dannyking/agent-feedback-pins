@@ -35,7 +35,7 @@ It's easy to remove when you're ready to ship.
 Feedback mode's panel: **Pin comment** for a comment on one element, **Whole page** for one
 about the page as a whole, **View comments** for this page's or every page's open comments,
 and **Resolved** for the full history. Click the title to collapse the panel to one line, or
-drag it (or a comment box) by its header to move it out of the way. Pins follow their elements
+drag it (or a comment box) by the strip along its top edge to move it out of the way. Pins follow their elements
 as the page moves, and hide while an element is hidden, removed or scrolled out of view (a
 closed sidebar, say); the panel still lists those comments. Several comments on one element
 fan their pins out side by side.
