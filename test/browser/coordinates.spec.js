@@ -81,12 +81,9 @@ for (const zoom of [1, 1.075, 1.625]) {
       near(edited.x, p.x + p.width / 2 + 12 * zoom);
       near(edited.y, p.y + p.height / 2 + 12 * zoom);
       await page.keyboard.press('Escape');
-      // A missing selector uses the stored document position in viewport space.
+      // An element that is gone takes its pin with it, rather than leaving it floating.
       await target.evaluate(el => el.remove());
-      await page.evaluate(() => dispatchEvent(new Event('resize')));
-      const fallback = await pin.boundingBox();
-      near(fallback.x, items[0].element.rect.x + items[0].element.rect.width - 12 * zoom);
-      near(fallback.y, items[0].element.rect.y - 180 - 10 * zoom);
+      await expect(pin).toBeHidden();
       // Near the viewport edge, the editor remains inside the viewport.
       await page.locator('agent-feedback-pins .panel').evaluate(el => el.style.display = 'none');
       await page.mouse.click(1550, 900);

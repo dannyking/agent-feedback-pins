@@ -15,7 +15,7 @@ It's easy to remove when you're ready to ship.
    only) and a `.agent-feedback-pins/` folder at the root of your repo, where comments are kept.
 2. **Leave comments.** Click **Feedback** (or press **⌥⇧C** on a Mac, **Alt+Shift+C** on
    Windows and Linux), click any part of the page and type what should change. Each comment is
-   pinned to that element with a numbered marker, and saved with the page, the element's
+   pinned to that element with a numbered marker (`#3`), and saved with the page, the element's
    selector, its nearest heading and text, its position and who wrote it. Paste a screenshot
    into the comment box, or use **Attach image** (up to 5 PNG, JPEG, GIF or WebP images, 5 MB
    each). Saving a new comment ends Feedback mode; click the button again for the next one.
@@ -34,7 +34,11 @@ It's easy to remove when you're ready to ship.
 
 Feedback mode's panel: **Pin comment** for a comment on one element, **Whole page** for one
 about the page as a whole, **View comments** for this page's or every page's open comments,
-and **Resolved** for the full history. Click the title to collapse the panel to one line.
+and **Resolved** for the full history. Click the title to collapse the panel to one line, or
+drag it (or a comment box) by its header to move it out of the way. Pins follow their elements
+as the page moves, and hide while an element is hidden, removed or scrolled out of view (a
+closed sidebar, say); the panel still lists those comments. Several comments on one element
+fan their pins out side by side.
 While Feedback is active, Escape closes its current editor or settings before exiting
 Feedback mode; it does not dismiss an app dialog underneath. When Feedback is inactive,
 Escape keeps the app's ordinary behavior.
@@ -246,7 +250,8 @@ The gear in the Feedback panel opens settings, saved to `.agent-feedback-pins/se
   switched in the panel itself.
 - **Keyboard shortcut** that toggles Feedback mode: record your own, or turn it off. It needs
   Ctrl, Alt or ⌘ so it can't fire while you type.
-- **Pins**: hide the numbered pins on the page (the panel still lists the comments).
+- **Pins**: show or hide the numbered pins on the page (shown by default; the panel lists the
+  comments either way).
 - **Your name on comments**, instead of your git name. Not shown when the app supplies its own
   signed-in authors.
 - **Agent notes** (on by default): agents must add a note when they resolve or dismiss a comment

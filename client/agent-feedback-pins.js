@@ -26,7 +26,7 @@
   ).replace(/\/$/, "");
   const config = window.agentFeedbackPins ?? {};
   // Kept equal to package.json's version (a test checks); bump both when releasing.
-  const VERSION = "0.3.0";
+  const VERSION = "0.4.0";
   const LATEST_URL = "https://raw.githubusercontent.com/dannyking/agent-feedback-pins/main/package.json";
   const UI_TAGS = "agent-feedback-pins, agent-feedback-pins-button";
 
@@ -70,6 +70,7 @@
     historyFilter: "all", // all | open | resolved
     settings: {}, // as saved; prefs() fills in the defaults
     picking: false, // choosing a spot for the button
+    panelAt: null, // where the panel was dragged to, until a reload or a corner is chosen
     pinHint: false, // showing the "click the part of the page" prompt
     recording: false, // recording a new keyboard shortcut
     latest: null, // the newest version on GitHub, when it is newer than this one
@@ -295,6 +296,8 @@
     .ghost:hover { color: var(--fg); }
     .save { border-radius: 8px; background: var(--a); padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--oa); }
     .kbd { opacity: .6; }
+    .drag-handle { cursor: grab; user-select: none; touch-action: none; }
+    .drag-handle:active { cursor: grabbing; }
     .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
     .thumbs img { display: block; height: 44px; max-width: 88px; object-fit: cover; border-radius: 6px; border: 1px solid var(--l);
       background: var(--p2); }
@@ -590,43 +593,112 @@
   const onThisPage = (i) => i.route.split("?")[0] === location.pathname;
   const pageItems = () => state.items.filter((i) => onThisPage(i) && isOpen(i));
 
-  function pinPosition(item, coords) {
-    if (!item.element) return null;
-    let rect = item.element.rect;
-    try {
-      const el = document.querySelector(item.element.selector);
-      if (el) {
-        const r = el.getBoundingClientRect();
-        if (r.width || r.height) rect = { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height };
-      }
-    } catch {
-      // Invalid selector after a layout change: fall back to the stored position.
+  /**
+   * The part of an element that is actually on screen, or null when none is: the element is
+   * gone, hidden (display, visibility, opacity), collapsed to nothing, or clipped away by a
+   * scrolling or overflow-hidden ancestor (a closed sidebar, a scrolled list).
+   */
+  function shownRect(el) {
+    if (!el?.isConnected) return null;
+    if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return null;
+    let { left, top, right, bottom } = r;
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const style = getComputedStyle(a);
+      if (style.display === "contents" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
+      const c = a.getBoundingClientRect();
+      left = Math.max(left, c.left);
+      top = Math.max(top, c.top);
+      right = Math.min(right, c.right);
+      bottom = Math.min(bottom, c.bottom);
     }
-    return { left: coords.x(rect.x + rect.width - scrollX) - 12, top: coords.y(rect.y - scrollY) - 10 };
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  }
+
+  /**
+   * Put each pin at its element's top-right corner, or hide it while the element isn't shown.
+   * Pins that land on the same spot (comments on one element) fan out leftwards, in order.
+   */
+  function placePins() {
+    const coords = overlayCoordinates();
+    const taken = new Map(); // spot -> width already used there
+    for (const pin of pinsLayer.children) {
+      let el = null;
+      try {
+        el = document.querySelector(pin.dataset.selector);
+      } catch {
+        // A selector that no longer parses: nothing to pin to.
+      }
+      const r = shownRect(el);
+      pin.style.display = r ? "" : "none";
+      if (!r) continue;
+      const left = coords.x(r.right) - 12;
+      const top = coords.y(r.top) - 10;
+      const spot = `${Math.round(left)},${Math.round(top)}`;
+      const used = taken.get(spot) ?? 0;
+      taken.set(spot, used + pin.offsetWidth + 4);
+      Object.assign(pin.style, { left: `${left - used}px`, top: `${top}px` });
+    }
   }
 
   function renderPins() {
     if (!prefs().showPins) return pinsLayer.replaceChildren();
-    const coords = overlayCoordinates();
     pinsLayer.replaceChildren(
       ...pageItems()
-        .map((item) => {
-          const pos = pinPosition(item, coords);
-          if (!pos) return null;
-          return h(
+        .filter((item) => item.element)
+        .map((item) =>
+          h(
             "button",
             {
               type: "button",
               className: "pin",
+              "data-selector": item.element.selector,
               title: `#${item.number} ${item.author?.name ?? ""}: ${item.comment}`,
-              style: { left: `${pos.left}px`, top: `${pos.top}px` },
               onClick: (e) => openEditor({ element: item.element, at: { x: e.clientX, y: e.clientY }, editing: item }),
             },
-            String(item.number),
-          );
-        })
-        .filter(Boolean),
+            `#${item.number}`,
+          ),
+        ),
     );
+    placePins();
+  }
+
+  /**
+   * Let a card be dragged by its handle (pointer events, so mouse, pen and touch). Moving under
+   * a few pixels is still a click; a real drag swallows the click it would end in. current()
+   * gives the card to move, which may be a re-rendered one by then; onMove hears each position.
+   */
+  function draggable(current, handle, onMove) {
+    handle.classList.add("drag-handle");
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("a, input, textarea, select, button:not(.toggle)")) return;
+      const start = { x: e.clientX, y: e.clientY };
+      const box = current().getBoundingClientRect();
+      const coords = overlayCoordinates();
+      let moved = false;
+      const move = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 4) return;
+        moved = true;
+        ev.preventDefault();
+        // Keep at least the handle's height on screen, so it can always be dragged back.
+        const left = Math.min(Math.max(box.left + ev.clientX - start.x, 0), innerWidth - box.width);
+        const top = Math.min(Math.max(box.top + ev.clientY - start.y, 0), innerHeight - 48);
+        const at = { left: coords.x(left), top: coords.y(top) };
+        onMove?.(at);
+        const el = current();
+        if (el) Object.assign(el.style, { left: `${at.left}px`, top: `${at.top}px`, right: "auto", bottom: "auto" });
+      };
+      const stop = (ev) => (ev.stopPropagation(), ev.preventDefault());
+      const up = () => {
+        removeEventListener("pointermove", move, true);
+        if (!moved) return;
+        handle.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => handle.removeEventListener("click", stop, true));
+      };
+      addEventListener("pointermove", move, true);
+      addEventListener("pointerup", up, { capture: true, once: true });
+    });
   }
 
   function openEditor(draft) {
@@ -730,11 +802,12 @@
       }
     }
 
+    const eyebrow = h("div", { className: "eyebrow", title: "Drag to move" }, editing ? `Comment #${editing.number} · ${editing.author?.name ?? "Unknown"}` : "New comment");
     editorSlot.replaceChildren(
       h(
         "div",
         { className: "card editor", style: { left: `${left}px`, top: `${top}px` } },
-        h("div", { className: "eyebrow" }, editing ? `Comment #${editing.number} · ${editing.author?.name ?? "Unknown"}` : "New comment"),
+        eyebrow,
         h("div", { className: "target", title: target }, `${e ? `<${e.tag}> ` : ""}${target}`),
         area,
         limits ? thumbs : null,
@@ -776,6 +849,7 @@
         ),
       ),
     );
+    draggable(() => editorSlot.firstElementChild, eyebrow);
     area.focus();
   }
 
@@ -820,7 +894,7 @@
 
   function panelItem(item) {
     const avatar = h("span", { className: "av", title: `${item.author?.name ?? ""} <${item.author?.email ?? ""}>` }, initials(item.author?.name));
-    const num = h("span", { className: "num" }, String(item.number));
+    const num = h("span", { className: "num" }, `#${item.number}`);
     if (state.panelEditing === item.id) {
       const area = h("textarea", { className: "sm", rows: 3, value: item.comment });
       const cancel = () => {
@@ -879,6 +953,13 @@
   /** The panel's corner, nudged clear of a floating button in the same one. */
   function panelPlace() {
     const { corner, collapsed } = prefs().panel;
+    if (state.panelAt) {
+      // Where it was dragged to, kept on screen if the window has shrunk since.
+      const coords = overlayCoordinates();
+      const left = Math.min(state.panelAt.left, coords.x(innerWidth) - 120);
+      const top = Math.min(state.panelAt.top, coords.y(innerHeight) - 48);
+      return { left: `${Math.max(0, left)}px`, top: `${Math.max(0, top)}px`, right: "auto", bottom: "auto", ...(collapsed ? { width: "auto" } : {}) };
+    }
     const [v, x] = corner.split("-");
     const gap = buttonHost.isConnected && buttonHost.getAttribute("data-floating") === corner ? 64 : 16;
     return { top: "auto", bottom: "auto", left: "auto", right: "auto", [v]: `${gap}px`, [x]: "16px", ...(collapsed ? { width: "auto" } : {}) };
@@ -917,8 +998,11 @@
         h("button", { type: "button", className: "icon-btn exit", title: "Exit feedback mode", "aria-label": "Exit feedback mode", onClick: () => setActive(false) }, icon("x", 16), "(Esc)"),
       ),
     );
+    header.title = "Drag to move";
+    const keep = (at) => (state.panelAt = at);
     if (collapsed) {
       panelSlot.replaceChildren(h("div", { className: "card panel collapsed", style: panelPlace() }, header));
+      draggable(() => panelSlot.firstElementChild, header, keep);
       return renderPins();
     }
     panelSlot.replaceChildren(
@@ -953,6 +1037,7 @@
         h("div", { className: "foot" }, `Saved to ${state.me.file}`),
       ),
     );
+    draggable(() => panelSlot.firstElementChild, header, keep);
     renderPins();
   }
 
@@ -996,7 +1081,7 @@
     return h(
       "li",
       { className: resolved ? "resolved" : "" },
-      h("span", { className: "num" }, String(item.number)),
+      h("span", { className: "num" }, `#${item.number}`),
       h(
         "div",
         { className: "body" },
@@ -1299,7 +1384,7 @@
         field("Button position", ...position),
         field(
           "Panel position",
-          seg([["bottom-right", "Bottom right"], ["bottom-left", "Bottom left"], ["top-right", "Top right"], ["top-left", "Top left"]], p.panel.corner, (s, corner) => set("panel")(s, { corner })),
+          seg([["bottom-right", "Bottom right"], ["bottom-left", "Bottom left"], ["top-right", "Top right"], ["top-left", "Top left"]], p.panel.corner, (s, corner) => ((state.panelAt = null), set("panel")(s, { corner }))),
           h("p", { className: "hint" }, "Click its title to collapse it to one line."),
         ),
         field("Keyboard shortcut for Feedback mode", shortcut),
@@ -1401,8 +1486,11 @@
   };
   listeners.submit = listeners.mousedown;
 
-  let timer;
-  const onResize = () => renderPins();
+  let frame;
+  const followPins = () => {
+    placePins();
+    frame = requestAnimationFrame(followPins);
+  };
 
   function setActive(on) {
     if (on === state.active) return;
@@ -1415,15 +1503,12 @@
     if (on) {
       document.head.append(globalStyle);
       document.body.append(overlayHost);
-      // Re-place pins as the layout shifts (polling data, drawers opening).
-      timer = setInterval(renderPins, 1000);
-      addEventListener("resize", onResize);
-      document.addEventListener("scroll", onResize, true);
+      // Keep pins on their elements as the page scrolls, animates or re-renders (a drawer
+      // opening, a sidebar closing), frame by frame.
+      frame = requestAnimationFrame(followPins);
       void reload();
     } else {
-      clearInterval(timer);
-      removeEventListener("resize", onResize);
-      document.removeEventListener("scroll", onResize, true);
+      cancelAnimationFrame(frame);
       closeEditor();
       closeModal();
       state.picking = state.recording = false;
