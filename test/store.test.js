@@ -209,6 +209,56 @@ test("other sites can't post comments, and the standalone collector checks Origi
   }
 });
 
+// A 1x1 PNG, and the first bytes of the other accepted formats.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAQH/AU+4DgAAAABJRU5ErkJggg==";
+
+test("images are checked by their bytes, saved beside COMMENTS.md, and deleted with their comment", () => {
+  const dir = tmp();
+  const s = new FeedbackStore(dir);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]).toString("base64");
+  const a = s.add({ comment: "Look at this", route: "/", author: jo, images: [`data:image/png;base64,${PNG}`, jpeg] });
+  assert.deepEqual(a.images, ["images/1-1.png", "images/1-2.jpg"]);
+  assert.deepEqual(readFileSync(join(dir, "images/1-1.png")), Buffer.from(PNG, "base64"));
+  assert.match(readFileSync(s.markdown, "utf8"), /- Images, beside this file .*: `images\/1-1.png`, `images\/1-2.jpg`/);
+  // The declared type is ignored: SVG (it can carry script) and anything else are refused.
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString("base64");
+  assert.throws(() => s.add({ comment: "x", images: [`data:image/png;base64,${svg}`] }), /PNG, JPEG, GIF or WebP/);
+  assert.throws(() => s.add({ comment: "x", images: ["not base64 at all"] }), /PNG, JPEG, GIF or WebP/);
+  assert.throws(() => s.add({ comment: "x", images: Array(6).fill(PNG) }), /at most 5 images/);
+  const big = Buffer.concat([Buffer.from(PNG, "base64"), Buffer.alloc(5 * 1024 * 1024)]).toString("base64");
+  assert.throws(() => s.add({ comment: "x", images: [big] }), /at most 5 MB/);
+  assert.equal(s.list().length, 1, "a refused comment saves nothing");
+  // Only stored image names resolve to files: no paths, nothing else in the folder.
+  assert.equal(s.imagePath("1-1.png"), join(dir, "images/1-1.png"));
+  for (const bad of ["../feedback.jsonl", "1-1.png/../../x", "COMMENTS.md", "1-9.png", "1-1.svg"]) assert.equal(s.imagePath(bad), null, bad);
+  assert.ok(s.remove(a.id, jo.email));
+  assert.equal(existsSync(join(dir, "images/1-1.png")), false);
+  assert.equal(existsSync(join(dir, "images/1-2.jpg")), false);
+});
+
+test("the collector serves stored images, with their type and nosniff, and nothing else", async () => {
+  const dir = tmp();
+  const handler = createHandler({ dir, author: () => jo });
+  const server = createServer((req, res) => handler(req, res));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}/__afp/api`;
+  try {
+    assert.equal((await (await fetch(`${base}/me`)).json()).images.max, 5);
+    const post = await fetch(`${base}/items`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ comment: "With a screenshot", images: [`data:image/png;base64,${PNG}`] }) });
+    assert.deepEqual((await post.json()).images, ["images/1-1.png"]);
+    const img = await fetch(`${base}/images/1-1.png`);
+    assert.equal(img.headers.get("content-type"), "image/png");
+    assert.equal(img.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), Buffer.from(PNG, "base64"));
+    for (const bad of ["..%2Ffeedback.jsonl", "..%2F..%2Fpackage.json", "2-1.png", "COMMENTS.md"]) {
+      assert.equal((await fetch(`${base}/images/${bad}`)).status, 404, bad);
+    }
+  } finally {
+    server.close();
+  }
+});
+
 test("injectHtml adds the script once", () => {
   const html = "<html><head></head><body></body></html>";
   const once = injectHtml(html, { mountBefore: "#menu" });

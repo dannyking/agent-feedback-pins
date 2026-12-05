@@ -26,7 +26,7 @@
   ).replace(/\/$/, "");
   const config = window.agentFeedbackPins ?? {};
   // Kept equal to package.json's version (a test checks); bump both when releasing.
-  const VERSION = "0.2.2";
+  const VERSION = "0.3.0";
   const LATEST_URL = "https://raw.githubusercontent.com/dannyking/agent-feedback-pins/main/package.json";
   const UI_TAGS = "agent-feedback-pins, agent-feedback-pins-button";
 
@@ -43,6 +43,21 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
+  }
+
+  // Images are fetched like the API (with any auth headers), then shown from blob: URLs.
+  const imageUrls = new Map();
+  function imageUrl(file) {
+    if (!imageUrls.has(file)) {
+      const headers = { ...(config.headers?.() ?? {}) };
+      imageUrls.set(
+        file,
+        fetch(`${endpoint}/api/images/${encodeURIComponent(file.replace(/^images\//, ""))}`, { headers })
+          .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`HTTP ${res.status}`))))
+          .then((blob) => URL.createObjectURL(blob)),
+      );
+    }
+    return imageUrls.get(file);
   }
 
   const state = {
@@ -280,6 +295,15 @@
     .ghost:hover { color: var(--fg); }
     .save { border-radius: 8px; background: var(--a); padding: 6px 12px; font-size: 12px; font-weight: 700; color: var(--oa); }
     .kbd { opacity: .6; }
+    .thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .thumbs img { display: block; height: 44px; max-width: 88px; object-fit: cover; border-radius: 6px; border: 1px solid var(--l);
+      background: var(--p2); }
+    .thumbs button { padding: 0; cursor: zoom-in; }
+    .thumb { position: relative; }
+    .thumb .drop { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 999px; background: var(--fg);
+      color: var(--p); font-size: 12px; line-height: 18px; text-align: center; cursor: pointer; }
+    .attach { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--mu); }
+    .attach:hover { color: var(--fg); }
     .err { margin-top: 4px; font-size: 12px; color: var(--bad); }
     .title { font-weight: 700; color: var(--at); }
     .hint { margin: 4px 0 0; font-size: 12px; color: var(--mu); }
@@ -401,6 +425,7 @@
     collapse: '<path d="m6 9 6 6 6-6"/>',
     expand: '<path d="m18 15-6-6-6 6"/>',
     page: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   };
@@ -628,6 +653,53 @@
     });
     const err = h("div", { className: "err", style: { display: "none" } });
     const save = h("button", { type: "button", className: "save", disabled: !editing?.comment, onClick: () => void submit() }, "Save ", h("span", { className: "kbd" }, "⌘↵"));
+    const showError = (message) => {
+      err.textContent = message;
+      err.style.display = "";
+    };
+
+    // Images for a new comment: pasted into the box or attached, if the collector stores them.
+    const limits = !editing && state.me.images;
+    const attached = []; // data: URLs
+    const thumbs = h("div", { className: "thumbs" });
+    const renderThumbs = () =>
+      thumbs.replaceChildren(
+        ...attached.map((src, i) =>
+          h("div", { className: "thumb" }, h("img", { src, alt: `Image ${i + 1}` }),
+            h("span", { className: "drop", title: "Remove", onClick: () => (attached.splice(i, 1), renderThumbs()) }, "×")),
+        ),
+      );
+    async function addImages(files) {
+      err.style.display = "none";
+      for (const file of files) {
+        if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) return showError("Images must be PNG, JPEG, GIF or WebP.");
+        if (file.size > limits.maxBytes) return showError(`Each image must be at most ${limits.maxBytes / 1024 / 1024} MB.`);
+        if (attached.length >= limits.max) return showError(`At most ${limits.max} images.`);
+        attached.push(await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        }));
+        renderThumbs();
+      }
+    }
+    if (limits) {
+      area.placeholder = "What should change here? Paste or attach a screenshot if it helps.";
+      area.addEventListener("paste", (ev) => {
+        // Browsers list a pasted image under files, items or both.
+        const data = ev.clipboardData;
+        const files = [...(data?.files ?? [])].length
+          ? [...data.files]
+          : [...(data?.items ?? [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+        files.splice(0, files.length, ...files.filter((f) => f.type.startsWith("image/")));
+        if (!files.length) return;
+        ev.preventDefault();
+        void addImages(files);
+      });
+    }
+    const picker = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true, style: { display: "none" },
+      onChange: () => void addImages([...picker.files]).finally(() => (picker.value = "")) });
 
     async function submit() {
       const text = area.value.trim();
@@ -645,12 +717,14 @@
             pageTitle: pageTitle(),
             element: e,
             viewport: { width: innerWidth, height: innerHeight },
+            ...(attached.length ? { images: attached } : {}),
           });
-        closeEditor();
+        // A new comment ends Feedback mode: the button starts the next one. Edits stay in it.
+        if (editing) closeEditor();
+        else setActive(false);
         await reload();
       } catch (x) {
-        err.textContent = x.message;
-        err.style.display = "";
+        showError(x.message);
         save.disabled = false;
         save.firstChild.textContent = "Save ";
       }
@@ -663,6 +737,8 @@
         h("div", { className: "eyebrow" }, editing ? `Comment #${editing.number} · ${editing.author?.name ?? "Unknown"}` : "New comment"),
         h("div", { className: "target", title: target }, `${e ? `<${e.tag}> ` : ""}${target}`),
         area,
+        limits ? thumbs : null,
+        editing ? imageThumbs(editing) : null,
         err,
         h(
           "div",
@@ -670,6 +746,10 @@
           h(
             "div",
             { className: "links" },
+            limits
+              ? h("button", { type: "button", className: "attach", title: "Attach an image (or paste one into the box)", onClick: () => picker.click() },
+                  icon("clip"), "Attach image", picker)
+              : null,
             editing && canEdit ? h("button", { type: "button", className: "danger", onClick: () => void remove(editing) }, "Delete") : null,
             editing
               ? h(
@@ -724,6 +804,20 @@
     await reload();
   }
 
+  /** A saved comment's images as thumbnails; clicking one opens it full size in a new tab. */
+  function imageThumbs(item) {
+    if (!item.images?.length) return null;
+    return h(
+      "div",
+      { className: "thumbs" },
+      item.images.map((file, i) => {
+        const img = h("img", { alt: `Image ${i + 1} of comment #${item.number}` });
+        imageUrl(file).then((src) => (img.src = src), () => (img.alt = "Image unavailable"));
+        return h("button", { type: "button", title: "Open full size", onClick: () => imageUrl(file).then((src) => window.open(src, "_blank")) }, img);
+      }),
+    );
+  }
+
   function panelItem(item) {
     const avatar = h("span", { className: "av", title: `${item.author?.name ?? ""} <${item.author?.email ?? ""}>` }, initials(item.author?.name));
     const num = h("span", { className: "num" }, String(item.number));
@@ -764,6 +858,7 @@
         "div",
         { className: "body" },
         h("div", { className: "text" }, item.comment),
+        imageThumbs(item),
         h(
           "div",
           { className: "meta" },
@@ -906,6 +1001,7 @@
         "div",
         { className: "body" },
         h("div", { className: "row", style: { alignItems: "flex-start" } }, h("div", { className: "text" }, item.comment), h("span", { className: `chip ${item.status}` }, last && item.status === "open" ? "reopened" : item.status)),
+        imageThumbs(item),
         h(
           "div",
           { className: "meta" },

@@ -63,6 +63,9 @@ for (const zoom of [1, 1.075, 1.625]) {
       near(e.y, at.y + 12 * zoom);
       await editor.locator('textarea').fill('Coordinate regression');
       await editor.getByRole('button', { name: 'Save' }).click();
+      // Saving a new comment ends Feedback mode; the button starts it again.
+      await expect(page.locator('agent-feedback-pins .panel')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Feedback', exact: true }).click();
       await checkPin();
       // Reload to verify persisted coordinates and selector resolution.
       await page.reload();

@@ -70,7 +70,7 @@ test('a docked Feedback button keeps its toolbar position through modal dialogs'
   await page.getByRole('button', { name: /^Save/ }).click();
   await expect.poll(() => captures.length).toBe(1);
   await expect(page.getByPlaceholder('What should change here?')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  // Saving a new comment ends Feedback mode and leaves the app's dialog as it was.
   await expect(page.locator('#settings')).toHaveAttribute('open', '');
   await expect(page.getByRole('textbox', { name: 'Domain name' })).toHaveValue('Unsaved domain edits');
   await assertPosition();

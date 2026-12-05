@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
+import { extname } from "node:path";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitAuthor } from "./identity.js";
-import { FeedbackStore } from "./store.js";
+import { FeedbackStore, IMAGES } from "./store.js";
 
 const CLIENT = join(dirname(fileURLToPath(import.meta.url)), "../client/agent-feedback-pins.js");
 export const DEFAULT_DIR = ".agent-feedback-pins";
@@ -105,15 +106,26 @@ export function createHandler(options = {}) {
       } else if (path === "/api/me" && req.method === "GET") {
         const fromApp = await appAuthor(req);
         // nameable: the name comes from git, so the settings modal may override it.
-        send(200, { author: fromApp ?? localAuthor(), file: shown, nameable: !fromApp, gitName: gitAuthor().name });
+        // images: this collector stores pasted or attached images, so the client offers them.
+        send(200, { author: fromApp ?? localAuthor(), file: shown, nameable: !fromApp, gitName: gitAuthor().name, images: IMAGES });
       } else if (path === "/api/settings" && req.method === "GET") {
         send(200, store.getSettings());
       } else if (path === "/api/settings" && req.method === "PUT") {
         send(200, store.setSettings(await readJson(req)));
       } else if (path === "/api/items" && req.method === "GET") {
         send(200, store.list());
+      } else if (path.startsWith("/api/images/") && req.method === "GET") {
+        const file = store.imagePath(decodeURIComponent(path.slice("/api/images/".length)));
+        if (!file) return send(404, { error: "not found" }), true;
+        const type = { ".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" }[extname(file)];
+        res.statusCode = 200;
+        res.setHeader("content-type", type);
+        res.setHeader("x-content-type-options", "nosniff");
+        res.setHeader("cache-control", "private, max-age=3600");
+        res.end(readFileSync(file));
       } else if (path === "/api/items" && req.method === "POST") {
-        const body = await readJson(req);
+        // Room for the images too: base64 makes each about a third bigger.
+        const body = await readJson(req, Math.ceil(IMAGES.max * IMAGES.maxBytes * 1.4) + 256 * 1024);
         send(200, store.add({ ...body, author: await authorOf(req) }));
       } else if (path.startsWith("/api/items/") && (req.method === "PATCH" || req.method === "DELETE")) {
         const id = decodeURIComponent(path.slice("/api/items/".length));
@@ -136,13 +148,13 @@ export function createHandler(options = {}) {
   return Object.assign(handle, { store, base, dir });
 }
 
-async function readJson(req) {
+async function readJson(req, limit = 256 * 1024) {
   if (req.body !== undefined && typeof req.body === "object") return req.body; // already parsed
   const chunks = [];
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > 256 * 1024) throw Object.assign(new Error("body too large"), { status: 413 });
+    if (size > limit) throw Object.assign(new Error("body too large"), { status: 413 });
     chunks.push(c);
   }
   try {

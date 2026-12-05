@@ -98,7 +98,7 @@ try {
       else if (!items.length) console.log("No open comments.");
       else
         for (const i of items)
-          console.log(`#${i.number} [${i.status}] ${i.route} (${i.author?.name ?? "Unknown"}): ${i.comment.split("\n")[0]}`);
+          console.log(`#${i.number} [${i.status}] ${i.route} (${i.author?.name ?? "Unknown"}): ${i.comment.split("\n")[0]}${i.images?.length ? ` [${i.images.length} image${i.images.length === 1 ? "" : "s"}]` : ""}`);
       break;
     }
     case "done":

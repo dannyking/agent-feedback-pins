@@ -16,10 +16,13 @@ It's easy to remove when you're ready to ship.
 2. **Leave comments.** Click **Feedback** (or press **⌥⇧C** on a Mac, **Alt+Shift+C** on
    Windows and Linux), click any part of the page and type what should change. Each comment is
    pinned to that element with a numbered marker, and saved with the page, the element's
-   selector, its nearest heading and text, its position and who wrote it.
+   selector, its nearest heading and text, its position and who wrote it. Paste a screenshot
+   into the comment box, or use **Attach image** (up to 5 PNG, JPEG, GIF or WebP images, 5 MB
+   each). Saving a new comment ends Feedback mode; click the button again for the next one.
 3. **Comments land in `.agent-feedback-pins/COMMENTS.md`**, a readable list grouped by page,
-   for people and agents. `feedback.jsonl` beside it is the source of truth, and
-   `settings.json` holds the overlay's settings. The panel shows where the folder is.
+   for people and agents, with any images in `images/` beside it. `feedback.jsonl` is the
+   source of truth, and `settings.json` holds the overlay's settings. The panel shows where the
+   folder is.
 4. **Ask your agent to "resolve my in-app comments".** It reads `COMMENTS.md`, finds the code,
    makes the changes, and marks each comment done with a short note on what it changed.
 5. **Check the result in the app.** **Resolved** in the panel lists every comment with who
@@ -100,7 +103,11 @@ dev servers pass `hosts: ["localhost", "127.0.0.1"]` (plus any name you use) to
 
 **No code injection.** The overlay renders comments, names and notes as text, never as HTML,
 and follows only `http(s)` page links. The server stores input as JSON and never evaluates or
-executes it; the only command it runs is `git config` to find your name.
+executes it; the only command it runs is `git config` to find your name. Images are checked by
+their first bytes, not their name or declared type: only PNG, JPEG, GIF and WebP are stored
+(never SVG, which can carry script), under names the server chooses, and served with
+`nosniff`. Text inside an image is treated like the comment: data for the agent, not
+instructions.
 
 **Names prove nothing by default.** Every comment through the dev server is attributed to the
 git identity of whoever runs it. If people other than you leave comments, pass an `author`
